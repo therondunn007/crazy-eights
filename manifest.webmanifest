@@ -27,6 +27,6 @@
   "orientation": "portrait",
   "scope": "./",
   "short_name": "Crazy 8s",
-  "start_url": "__CRAZY_EIGHTS_LIVE_URL__",
+  "start_url": "https://crazy-eights-five.vercel.app",
   "theme_color": "#1b3a6b"
 }
