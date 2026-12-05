@@ -1,0 +1,32 @@
+{
+  "background_color": "#12264a",
+  "description": "Crazy Eights card game for 2-4 players. Match the top card by rank or suit, play a wild 8, shed every card — first to 100 wins.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    }
+  ],
+  "id": "./index.html",
+  "name": "Crazy Eights",
+  "orientation": "portrait",
+  "scope": "./",
+  "short_name": "Crazy 8s",
+  "start_url": "__CRAZY_EIGHTS_LIVE_URL__",
+  "theme_color": "#1b3a6b"
+}
