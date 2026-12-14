@@ -13,8 +13,8 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage(function (payload) {
   var data = payload.data || {};
   var notif = payload.notification || {};
-  var title = notif.title || 'Someone joined your table';
-  var body = notif.body || 'Tap to jump in.';
+  var title = notif.title || data.title || 'Someone joined your table';
+  var body = notif.body || data.body || 'Tap to jump in.';
   var url = data.url || 'https://crazy-eights-five.vercel.app';
   self.registration.showNotification(title, {
     body: body,
