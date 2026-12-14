@@ -30,6 +30,50 @@ function playersCount(roomData) {
   return Object.keys(players).length;
 }
 
+
+// Collect {uid,key,token} pairs, dedupe by token (the same phone can
+// appear under several uids/keys in the shared pushTokens node), send
+// once per token, and prune every entry FCM says is dead.
+async function sendPush(db, pairs, message) {
+  const byToken = new Map();
+  for (const p of pairs) {
+    if (!byToken.has(p.token)) byToken.set(p.token, []);
+    byToken.get(p.token).push(p);
+  }
+  const tokens = [...byToken.keys()];
+  if (!tokens.length) return { sent: 0, failed: 0, pruned: 0, tokens: 0 };
+  const result = await admin.messaging().sendEachForMulticast({ tokens, ...message });
+  let pruned = 0;
+  const jobs = [];
+  (result.responses || []).forEach((r, i) => {
+    if (!r.success && r.error && (r.error.code === 'messaging/registration-token-not-registered' ||
+        r.error.code === 'messaging/invalid-registration-token')) {
+      for (const p of byToken.get(tokens[i])) {
+        if (p.key) { pruned++; jobs.push(db.ref('pushTokens/' + p.uid + '/' + p.key).remove().catch(() => {})); }
+      }
+    }
+  });
+  await Promise.all(jobs);
+  return { sent: result.successCount, failed: result.failureCount, pruned, tokens: tokens.length };
+}
+function tokenPairs(uid, val) {
+  const pairs = [];
+  if (typeof val === 'string') pairs.push({ uid, key: null, token: val });
+  else if (val && typeof val === 'object') {
+    for (const k of Object.keys(val)) {
+      const t = val[k];
+      if (typeof t === 'string') pairs.push({ uid, key: k, token: t });
+      else if (t && typeof t.token === 'string') pairs.push({ uid, key: k, token: t.token });
+    }
+  }
+  return pairs;
+}
+function errJson(res, label, e) {
+  const code = (e && e.code) || 'unknown';
+  console.error(label + ' error', code, e && e.message ? e.message : e);
+  return res.status(500).json({ error: label + ' failed', code });
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   try {
@@ -68,48 +112,17 @@ module.exports = async (req, res) => {
     const code = roomData.meta.code || room;
     const url = 'https://crazy-eights-five.vercel.app?room=' + code;
 
-    // Collect this person's tokens, keeping their push keys so dead tokens
-    // can be removed afterwards.
+    // Collect this person's tokens; sendPush dedupes and prunes dead ones.
     const tokSnap = await db.ref('pushTokens/' + uid).get();
-    const tokenPairs = [];
-    if (tokSnap.exists()) {
-      const val = tokSnap.val();
-      if (typeof val === 'string') tokenPairs.push({ key: null, token: val });
-      else if (val && typeof val === 'object') {
-        for (const k of Object.keys(val)) {
-          const t = val[k];
-          if (typeof t === 'string') tokenPairs.push({ key: k, token: t });
-          else if (t && typeof t.token === 'string') tokenPairs.push({ key: k, token: t.token });
-        }
-      }
-    }
-    if (!tokenPairs.length) return res.status(200).json({ sent: 0, reason: 'no-tokens' });
-
-    const tokens = tokenPairs.map((p) => p.token);
-    const result = await admin.messaging().sendEachForMulticast({
-      tokens,
+    const pairs = tokSnap.exists() ? tokenPairs(uid, tokSnap.val()) : [];
+    if (!pairs.length) return res.status(200).json({ sent: 0, failed: 0, pruned: 0, tokens: 0, reason: 'no-tokens' });
+    const out = await sendPush(db, pairs, {
       notification: { title: 'A seat opened at your table', body: 'Tap to take your seat.' },
-      data: { room: code, url },
+      data: { room: code, url, type: 'queue', tag: 'crazy-eights-queue' },
       webpush: { fcm_options: { link: url } },
     });
-
-    // Drop tokens FCM says are dead so the next notify doesn't keep trying them.
-    if (result.responses) {
-      const dead = [];
-      result.responses.forEach((r, i) => {
-        if (!r.success && r.error && r.error.code &&
-          (r.error.code === 'messaging/registration-token-not-registered' ||
-           r.error.code === 'messaging/invalid-registration-token')) {
-          dead.push(tokenPairs[i].key);
-        }
-      });
-      for (const key of dead) {
-        if (key) await db.ref('pushTokens/' + uid + '/' + key).remove().catch(() => {});
-      }
-    }
-    return res.status(200).json({ sent: result.successCount, failed: result.failureCount });
+    return res.status(200).json(out);
   } catch (e) {
-    console.error('queue-notify error', e && e.message ? e.message : e);
-    return res.status(500).json({ error: 'queue-notify failed' });
+    return errJson(res, 'queue-notify', e);
   }
 };

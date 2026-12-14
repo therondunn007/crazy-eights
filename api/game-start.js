@@ -33,6 +33,50 @@ function seatedUids(roomData) {
   return uids;
 }
 
+
+// Collect {uid,key,token} pairs, dedupe by token (the same phone can
+// appear under several uids/keys in the shared pushTokens node), send
+// once per token, and prune every entry FCM says is dead.
+async function sendPush(db, pairs, message) {
+  const byToken = new Map();
+  for (const p of pairs) {
+    if (!byToken.has(p.token)) byToken.set(p.token, []);
+    byToken.get(p.token).push(p);
+  }
+  const tokens = [...byToken.keys()];
+  if (!tokens.length) return { sent: 0, failed: 0, pruned: 0, tokens: 0 };
+  const result = await admin.messaging().sendEachForMulticast({ tokens, ...message });
+  let pruned = 0;
+  const jobs = [];
+  (result.responses || []).forEach((r, i) => {
+    if (!r.success && r.error && (r.error.code === 'messaging/registration-token-not-registered' ||
+        r.error.code === 'messaging/invalid-registration-token')) {
+      for (const p of byToken.get(tokens[i])) {
+        if (p.key) { pruned++; jobs.push(db.ref('pushTokens/' + p.uid + '/' + p.key).remove().catch(() => {})); }
+      }
+    }
+  });
+  await Promise.all(jobs);
+  return { sent: result.successCount, failed: result.failureCount, pruned, tokens: tokens.length };
+}
+function tokenPairs(uid, val) {
+  const pairs = [];
+  if (typeof val === 'string') pairs.push({ uid, key: null, token: val });
+  else if (val && typeof val === 'object') {
+    for (const k of Object.keys(val)) {
+      const t = val[k];
+      if (typeof t === 'string') pairs.push({ uid, key: k, token: t });
+      else if (t && typeof t.token === 'string') pairs.push({ uid, key: k, token: t.token });
+    }
+  }
+  return pairs;
+}
+function errJson(res, label, e) {
+  const code = (e && e.code) || 'unknown';
+  console.error(label + ' error', code, e && e.message ? e.message : e);
+  return res.status(500).json({ error: label + ' failed', code });
+}
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   try {
@@ -56,32 +100,20 @@ module.exports = async (req, res) => {
     const url = 'https://crazy-eights-five.vercel.app?room=' + code;
     const name = String(hostName || 'The host').slice(0, 40);
 
-    const tokens = [];
+    const pairs = [];
     for (const uid of seatedUids(roomData)) {
       if (uid === hostUid) continue;
       const tokSnap = await db.ref('pushTokens/' + uid).get();
-      if (!tokSnap.exists()) continue;
-      const val = tokSnap.val();
-      if (typeof val === 'string') tokens.push(val);
-      else if (val && typeof val === 'object') {
-        for (const k of Object.keys(val)) {
-          const t = val[k];
-          if (typeof t === 'string') tokens.push(t);
-          else if (t && typeof t.token === 'string') tokens.push(t.token);
-        }
-      }
+      if (tokSnap.exists()) pairs.push(...tokenPairs(uid, tokSnap.val()));
     }
-    if (!tokens.length) return res.status(200).json({ sent: 0, reason: 'no tokens for other players' });
-
-    const result = await admin.messaging().sendEachForMulticast({
-      tokens,
+    if (!pairs.length) return res.status(200).json({ sent: 0, failed: 0, pruned: 0, tokens: 0, reason: 'no tokens for other players' });
+    const out = await sendPush(db, pairs, {
       notification: { title: name + ' started the game', body: 'Tap to jump in.' },
       data: { room: code, url: url, type: 'start', hostName: name, tag: 'crazy-eights-game-start' },
       webpush: { fcm_options: { link: url } },
     });
-    return res.status(200).json({ sent: result.successCount, failed: result.failureCount });
+    return res.status(200).json(out);
   } catch (e) {
-    console.error('game-start error', e && e.message ? e.message : e);
-    return res.status(500).json({ error: 'game-start failed' });
+    return errJson(res, 'game-start', e);
   }
 };
