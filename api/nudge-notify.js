@@ -143,9 +143,11 @@ module.exports = async (req, res) => {
     if (tokSnap.exists()) pairs.push(...tokenPairs(toUid, tokSnap.val()));
     if (!pairs.length) return res.status(200).json({ sent: 0, failed: 0, pruned: 0, tokens: 0, reason: 'no tokens' });
     const out = await sendPush(db, pairs, {
-      notification: { title: 'Your turn at the table', body: 'Tap to play your card.' },
-      data: { room: code, url, type: 'nudge', tag: 'crazy-eights-nudge' },
-      webpush: { fcm_options: { link: url } },
+      // Data-only on purpose: a notification payload is auto-displayed by
+      // FCM in the background AND shown again by firebase-messaging-sw.js,
+      // which buzzed players twice for one event. Title/body ride in data;
+      // the service worker shows the single notification.
+      data: { title: 'Your turn at the table', body: 'Tap to play your card.', room: code, url, type: 'nudge', tag: 'crazy-eights-nudge' },
     });
     return res.status(200).json(out);
   } catch (e) {

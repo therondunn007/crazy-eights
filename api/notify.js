@@ -106,9 +106,11 @@ module.exports = async (req, res) => {
     }
     if (!pairs.length) return res.status(200).json({ sent: 0, failed: 0, pruned: 0, tokens: 0, reason: 'no tokens for other players' });
     const out = await sendPush(db, pairs, {
-      notification: { title: name + ' joined your table', body: 'Tap to jump in.' },
-      data: { room: code, url, type: 'join', joinerName: name, tag: 'crazy-eights-table-join' },
-      webpush: { fcm_options: { link: url } },
+      // Data-only on purpose: a notification payload is auto-displayed by
+      // FCM in the background AND shown again by firebase-messaging-sw.js,
+      // which buzzed players twice for one event. Title/body ride in data;
+      // the service worker shows the single notification.
+      data: { title: name + ' joined your table', body: 'Tap to jump in.', room: code, url, type: 'join', joinerName: name, tag: 'crazy-eights-table-join' },
     });
     return res.status(200).json(out);
   } catch (e) {
